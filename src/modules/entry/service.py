@@ -5,11 +5,11 @@ from ..auth.models import Auth_Session
 from . import models, schemas, messages
 from ..default.schemas import DetailResponse
 from ..category.models import Category
-from ...core.currency import get_currency
 
 
 def get_user_entries(auth_session: Auth_Session):
     return auth_session.user_account.entries
+
 
 def get_user_entry_by_id(entry_id: uuid.UUID, auth_session: Auth_Session):
     entry = [x for x in auth_session.user_account.entries if x.id == entry_id]
@@ -35,8 +35,7 @@ def post_entry(
     entry.entry_date = new_entry.entry_date
     entry.entry_time = new_entry.entry_time
     entry.note = new_entry.note
-    if new_entry.currency:
-        entry.currency = get_currency(new_entry.currency)
+    set_entry_status(entry)
     session.add(entry)
     session.commit()
     session.refresh(entry)
@@ -59,8 +58,6 @@ def patch_entry(
             entry.category_id = category.id
     if patch_entry.amount:
         entry.amount = patch_entry.amount
-    if patch_entry.currency:
-        entry.currency = patch_entry.currency
     if patch_entry.type:
         entry.type = patch_entry.type
     if patch_entry.entry_date:
@@ -69,6 +66,7 @@ def patch_entry(
         entry.entry_time = patch_entry.entry_time
     if patch_entry.note:
         entry.note = patch_entry.note
+    set_entry_status(entry)
     session.add(entry)
     session.commit()
     session.refresh(entry)
@@ -84,3 +82,20 @@ def delete_entry(auth_session: Auth_Session, entry_id: uuid.UUID, session: Sessi
     session.delete(entry)
     session.commit()
     return DetailResponse(detail="Entry deleted successfully")
+
+
+def set_entry_status(entry: models.Entry):
+    entry.status = models.EntryStatus(
+        "completed" if is_entry_complete(entry) else "needs_review"
+    )
+
+
+def is_entry_complete(entry: models.Entry):
+    if None not in (
+        entry.category_id,
+        entry.amount,
+        entry.type,
+        entry.entry_date,
+    ):
+        return True
+    return False
