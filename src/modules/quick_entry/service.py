@@ -1,7 +1,7 @@
 import uuid
 import json
 from typing import Any
-from openai import OpenAI
+from openai import OpenAI, BadRequestError
 from sqlmodel import Session
 from fastapi import HTTPException, status, UploadFile
 from datetime import date, datetime
@@ -57,8 +57,11 @@ async def post_quick_audio_entry(
     )
 
     # save audio file
-    audio_file_name = str(uuid.uuid4()) + ".mp3"
+    if not audio_file.filename:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Audio recording issue (filename is missing)")
+    audio_file_name = str(uuid.uuid4()) + '.' + audio_file.filename.split('.')[-1]
     try:
+        print()
         with open(settings.AUDIO_FOLDER_DIR / audio_file_name, "wb") as f:
             content = await audio_file.read()
             f.write(content)
@@ -91,9 +94,12 @@ def transcribe_with_ai(audio_file_name: str):
     client = OpenAI()
     audio_file = open(settings.AUDIO_FOLDER_DIR / audio_file_name, "rb")
 
-    transcription = client.audio.transcriptions.create(
+    try:
+      transcription = client.audio.transcriptions.create(
         model="gpt-transcribe", file=audio_file
     )
+    except BadRequestError as e:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, e.message)
 
     return transcription.text
 
