@@ -39,4 +39,4 @@ class Entry(SQLModel, table=True):
 
     user_account: "User_Account" = Relationship(back_populates="entries")
     category: Optional["Category"] = Relationship(back_populates="entries")
-    ai_extractions: list["Ai_Extraction"] = Relationship(back_populates="entry")
+    ai_extractions: list["Ai_Extraction"] = Relationship(back_populates="entry", cascade_delete=True)

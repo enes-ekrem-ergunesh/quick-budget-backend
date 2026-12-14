@@ -79,6 +79,8 @@ def delete_entry(auth_session: Auth_Session, entry_id: uuid.UUID, session: Sessi
         raise HTTPException(404, "Entry not found")
     if entry.user_account != auth_session.user_account:
         raise HTTPException(403, "You should own the Entry to delete it")
+    # for e in entry.ai_extractions:
+    #     session.delete(e)
     session.delete(entry)
     session.commit()
     return DetailResponse(detail="Entry deleted successfully")
