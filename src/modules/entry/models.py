@@ -16,6 +16,7 @@ class EntryType(str, Enum):
 
 
 class EntryStatus(str, Enum):
+    processing = "processing"
     transcribing = "transcribing"
     extracting = "extracting"
     needs_review = "needs_review"
@@ -27,7 +28,7 @@ class Entry(SQLModel, table=True):
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     user_id: uuid.UUID = Field(foreign_key="user_account.id")
     category_id: uuid.UUID | None = Field(default=None, foreign_key="category.id")
-    status: EntryStatus | None = Field(default=None)
+    status: EntryStatus = Field(default=None)
     title: str = Field()
     amount: float | None = Field(default=None)
     type: EntryType | None = Field(default=None)

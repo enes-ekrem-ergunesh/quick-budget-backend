@@ -1,6 +1,9 @@
 OPENAI_VARS_MISSING = "AI service is unavailable"
 QUICK_ENTRY_TRANSCRIPT_MISSING = "Entry message is missing"
 EXTRACTION_FAILED = "Failed to extract the entry message"
+AUDIO_FILE_NOT_FOUND = "File operation error. please try again later"
+OPENAI_AUTHENTICATION_ERROR = OPENAI_VARS_MISSING
+USER_ACCOUNT_MISSING = "User account not found"
 
 
 from datetime import datetime, UTC

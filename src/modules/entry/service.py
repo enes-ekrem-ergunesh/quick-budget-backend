@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime
 from fastapi import HTTPException
 from sqlmodel import Session
 from ..auth.models import Auth_Session
@@ -7,7 +8,11 @@ from ..default.schemas import DetailResponse
 from ..category.models import Category
 
 
-def get_user_entries(auth_session: Auth_Session):
+def get_user_entries(auth_session: Auth_Session):    
+    print(5*'\n')
+    print('get_user_entries')
+    print(datetime.now())
+    print(5*'\n')
     return auth_session.user_account.entries
 
 
@@ -22,7 +27,7 @@ def post_entry(
     auth_session: Auth_Session, new_entry: schemas.PostEntry, session: Session
 ):
     entry = models.Entry(
-        id=uuid.uuid4(), user_id=auth_session.user_account.id, title=new_entry.title
+        id=uuid.uuid4(), user_id=auth_session.user_account.id, title=new_entry.title, status=models.EntryStatus('completed')
     )
     if new_entry.category_id:
         category = session.get(Category, new_entry.category_id)

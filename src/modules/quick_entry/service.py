@@ -1,14 +1,14 @@
 import uuid
 import json
-import asyncio
+from datetime import datetime
 from typing import Any
-from openai import OpenAI, BadRequestError
+from openai import OpenAI, BadRequestError, AuthenticationError, APIConnectionError
 from sqlmodel import Session, select
 from fastapi import HTTPException, status, UploadFile, BackgroundTasks
 from datetime import date, datetime
 from . import models, schemas, messages
 from ..auth.models import Auth_Session
-from ..entry.models import Entry, EntryType
+from ..entry.models import Entry, EntryType, EntryStatus
 from ..entry.service import set_entry_status
 from ..user.models import User_Account
 from ..category.models import Category
@@ -16,6 +16,11 @@ from ...config import settings
 from ...db.session import engine
 
 PROCESSING_TITLE = "Processing..."
+ENTRY_STATUS_FAILED = EntryStatus("failed")
+ENTRY_STATUS_TRANSCRIBING = EntryStatus("transcribing")
+ENTRY_STATUS_PROCESSING = EntryStatus("processing")
+ENTRY_STATUS_EXTRACTING = EntryStatus("extracting")
+ENTRY_STATUS_COMPLETED = EntryStatus("completed")
 
 
 def post_quick_text_entry(
@@ -43,17 +48,25 @@ async def post_quick_audio_entry(
     bg_tasks: BackgroundTasks,
     session: Session,
 ):
+    print(5*'\n')
+    print('start post_quick_audio_entry')
+    print(datetime.now())
+    print(5*'\n')
     entry = create_entry(auth_session, session)
+    user_id = auth_session.user_account.id
 
     audio_file_name = await save_audio(audio_file)
 
     bg_tasks.add_task(
         post_quick_audio_entry_bg,
-        auth_session.user_account.id,
+        user_id,
         entry,
         audio_file_name,
     )
-
+    print(5*'\n')
+    print('end post_quick_audio_entry')
+    print(datetime.now())
+    print(5*'\n')
     return entry
 
 
@@ -62,8 +75,12 @@ async def post_quick_audio_entry_bg(
     entry: Entry,
     audio_file_name: str,
 ):
-    await asyncio.sleep(5)
-    transcript = transcribe_with_ai(audio_file_name)
+    transcript = ""
+    try:
+        entry = update_entry_status(entry, ENTRY_STATUS_TRANSCRIBING)
+        transcript = transcribe_with_ai(audio_file_name)
+    except HTTPException as e:
+        update_entry_status(entry, ENTRY_STATUS_FAILED, e.detail)
 
     await create_ai_extraction(
         user_id,
@@ -76,13 +93,29 @@ async def post_quick_audio_entry_bg(
 def create_entry(auth_session, session):
     entry_id = uuid.uuid4()
     entry = Entry(
-        id=entry_id, user_id=auth_session.user_account.id, title=PROCESSING_TITLE
+        id=entry_id, user_id=auth_session.user_account.id, title=PROCESSING_TITLE, status=ENTRY_STATUS_PROCESSING
     )
     session.add(entry)
     session.commit()
     session.refresh(entry)
 
     return entry
+
+
+def update_entry_status(entry: Entry, entry_status: EntryStatus, reason: str | None = None):
+    entry.status = entry_status
+    if entry_status.value == "failed":
+        if reason:
+            if entry.note:
+                entry.note += "\n\n"
+            else:
+                entry.note = ""
+            entry.note += reason
+    with Session(engine) as session:
+      session.add(entry)
+      session.commit()
+      session.refresh(entry)
+      return entry
 
 
 async def save_audio(audio_file):
@@ -97,7 +130,7 @@ async def save_audio(audio_file):
             content = await audio_file.read()
             f.write(content)
     except Exception as e:
-        HTTPException(500, f"audio saving error: {e}")
+        raise HTTPException(500, f"audio saving error: {e}")
     finally:
         return audio_file_name
 
@@ -108,11 +141,10 @@ async def create_ai_extraction(
     transcript: str,
     audio_file_name: str | None = None,
 ):
-    await asyncio.sleep(5)
-
     def fill_the_entry(entry: Entry, extract: dict[str, Any] | None):
         if not extract:
-            raise HTTPException(500, "Unexpected")
+            update_entry_status(entry, ENTRY_STATUS_FAILED, messages.EXTRACTION_FAILED)
+            return
         ai_extract = models.AiExtractionExtract(**extract)
 
         if ai_extract.category_id:
@@ -139,6 +171,9 @@ async def create_ai_extraction(
             )
 
         transcript = quick_entry.transcript
+        if transcript == '':
+            update_entry_status(entry, ENTRY_STATUS_COMPLETED)
+            return
         if not transcript:
             raise HTTPException(
                 status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -162,6 +197,12 @@ async def create_ai_extraction(
             )
 
             return json.loads(extraction.output_text)
+        except AuthenticationError:
+            raise HTTPException(
+                status.HTTP_500_INTERNAL_SERVER_ERROR,
+                messages.OPENAI_AUTHENTICATION_ERROR,
+            )
+
         except Exception:
             raise HTTPException(
                 status.HTTP_500_INTERNAL_SERVER_ERROR, messages.EXTRACTION_FAILED
@@ -171,9 +212,8 @@ async def create_ai_extraction(
         user_account = session.get(User_Account, user_id)
 
     if not user_account:
-        raise HTTPException(
-            status.HTTP_500_INTERNAL_SERVER_ERROR, "User account not found"
-        )
+        entry = update_entry_status(entry, ENTRY_STATUS_FAILED, messages.USER_ACCOUNT_MISSING)
+        return
 
     # create ai_extraction
     quick_entry = models.Ai_Extraction(
@@ -187,7 +227,13 @@ async def create_ai_extraction(
         quick_entry.audio_file = audio_file_name
         quick_entry.type = models.AiExtractionType("audio")
 
-    extract_json = extract_with_ai(quick_entry, user_account)
+    extract_json = {}
+    try:
+        extract_json = extract_with_ai(quick_entry, user_account)
+        entry = update_entry_status(entry, ENTRY_STATUS_EXTRACTING)
+    except HTTPException as e:
+        update_entry_status(entry, ENTRY_STATUS_FAILED, e.detail)
+        return
     quick_entry.extract = extract_json
     fill_the_entry(entry, quick_entry.extract)
     set_entry_status(entry)
@@ -200,14 +246,33 @@ async def create_ai_extraction(
 
 
 def transcribe_with_ai(audio_file_name: str):
+    print(5*'\n')
+    print('start transcribe_with_ai')
+    print(datetime.now())
+    print(5*'\n')
     client = OpenAI()
-    audio_file = open(settings.AUDIO_FOLDER_DIR / audio_file_name, "rb")
+    try:
+        audio_file = open(settings.AUDIO_FOLDER_DIR / audio_file_name, "rb")
+    except FileNotFoundError as e:
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+        )
 
     try:
         transcription = client.audio.transcriptions.create(
             model="gpt-transcribe", file=audio_file
         )
-    except BadRequestError as e:
+    except BadRequestError as e:  # for invalid file formats or broken files
         raise HTTPException(status.HTTP_400_BAD_REQUEST, e.message)
+    except AuthenticationError as e:
+        raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, e.message)
+    except APIConnectionError as e:
+        raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, e.message)
+    except Exception as e:
+        raise e
 
+    print(5*'\n')
+    print('end transcribe_with_ai')
+    print(datetime.now())
+    print(5*'\n')
     return transcription.text

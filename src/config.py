@@ -41,6 +41,11 @@ class Settings(BaseSettings):
         raise_for_missing("db_name")
     if JWT_SECRET is None:
         raise_for_missing("jwt_secret")
+    try:
+        with open(AUDIO_FOLDER_DIR / "dirtest.txt", "w"):
+            pass
+    except FileNotFoundError as e:
+        raise Exception("Audio file directory is missing")
 
 
 settings = Settings()
