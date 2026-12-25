@@ -2,7 +2,7 @@ import uuid
 import json
 from datetime import datetime
 from typing import Any
-from openai import OpenAI, BadRequestError, AuthenticationError, APIConnectionError
+from openai import AsyncOpenAI, BadRequestError, AuthenticationError, APIConnectionError
 from sqlmodel import Session, select
 from fastapi import HTTPException, status, UploadFile, BackgroundTasks
 from datetime import date, datetime
@@ -21,6 +21,7 @@ ENTRY_STATUS_TRANSCRIBING = EntryStatus("transcribing")
 ENTRY_STATUS_PROCESSING = EntryStatus("processing")
 ENTRY_STATUS_EXTRACTING = EntryStatus("extracting")
 ENTRY_STATUS_COMPLETED = EntryStatus("completed")
+ENTRY_STATUS_NEEDS_REVIEW = EntryStatus("needs_review")
 
 
 def post_quick_text_entry(
@@ -48,10 +49,6 @@ async def post_quick_audio_entry(
     bg_tasks: BackgroundTasks,
     session: Session,
 ):
-    print(5*'\n')
-    print('start post_quick_audio_entry')
-    print(datetime.now())
-    print(5*'\n')
     entry = create_entry(auth_session, session)
     user_id = auth_session.user_account.id
 
@@ -63,10 +60,6 @@ async def post_quick_audio_entry(
         entry,
         audio_file_name,
     )
-    print(5*'\n')
-    print('end post_quick_audio_entry')
-    print(datetime.now())
-    print(5*'\n')
     return entry
 
 
@@ -78,9 +71,10 @@ async def post_quick_audio_entry_bg(
     transcript = ""
     try:
         entry = update_entry_status(entry, ENTRY_STATUS_TRANSCRIBING)
-        transcript = transcribe_with_ai(audio_file_name)
+        transcript = await transcribe_with_ai(audio_file_name)
     except HTTPException as e:
         update_entry_status(entry, ENTRY_STATUS_FAILED, e.detail)
+        return
 
     await create_ai_extraction(
         user_id,
@@ -93,7 +87,10 @@ async def post_quick_audio_entry_bg(
 def create_entry(auth_session, session):
     entry_id = uuid.uuid4()
     entry = Entry(
-        id=entry_id, user_id=auth_session.user_account.id, title=PROCESSING_TITLE, status=ENTRY_STATUS_PROCESSING
+        id=entry_id,
+        user_id=auth_session.user_account.id,
+        title=PROCESSING_TITLE,
+        status=ENTRY_STATUS_PROCESSING,
     )
     session.add(entry)
     session.commit()
@@ -102,20 +99,21 @@ def create_entry(auth_session, session):
     return entry
 
 
-def update_entry_status(entry: Entry, entry_status: EntryStatus, reason: str | None = None):
+def update_entry_status(
+    entry: Entry, entry_status: EntryStatus, note: str | None = None
+):
     entry.status = entry_status
-    if entry_status.value == "failed":
-        if reason:
-            if entry.note:
-                entry.note += "\n\n"
-            else:
-                entry.note = ""
-            entry.note += reason
+    if note:
+        if entry.note:
+            entry.note += "\n\n"
+        else:
+            entry.note = ""
+        entry.note += note
     with Session(engine) as session:
-      session.add(entry)
-      session.commit()
-      session.refresh(entry)
-      return entry
+        session.add(entry)
+        session.commit()
+        session.refresh(entry)
+        return entry
 
 
 async def save_audio(audio_file):
@@ -148,31 +146,49 @@ async def create_ai_extraction(
         ai_extract = models.AiExtractionExtract(**extract)
 
         if ai_extract.category_id:
-            entry.category_id = uuid.UUID(ai_extract.category_id)
+            try:
+                entry.category_id = uuid.UUID(ai_extract.category_id)
+            except Exception:
+                pass
         if ai_extract.title:
             entry.title = ai_extract.title
         if ai_extract.amount:
             entry.amount = ai_extract.amount
         if ai_extract.type:
-            entry.type = EntryType(ai_extract.type)
+            try:
+                entry.type = EntryType(ai_extract.type)
+            except Exception:
+                pass
         if ai_extract.entry_date:
-            entry.entry_date = date.fromisoformat(ai_extract.entry_date)
+            try:
+                entry.entry_date = date.fromisoformat(ai_extract.entry_date)
+            except Exception:
+                pass
         if ai_extract.entry_time:
-            entry.entry_time = datetime.strptime(ai_extract.entry_time, "%H:%M").time()
+            try:
+                entry.entry_time = datetime.strptime(
+                    ai_extract.entry_time, "%H:%M"
+                ).time()
+            except Exception:
+                pass
         if ai_extract.note:
             entry.note = ai_extract.note
         if ai_extract.amount:
             entry.amount = ai_extract.amount
 
-    def extract_with_ai(quick_entry: models.Ai_Extraction, user_account: User_Account):
+    async def extract_with_ai(
+        quick_entry: models.Ai_Extraction, user_account: User_Account
+    ):
         if not settings.OPENAI_API_KEY or not settings.OPENAI_MODEL:
             raise HTTPException(
                 status.HTTP_503_SERVICE_UNAVAILABLE, messages.OPENAI_VARS_MISSING
             )
 
         transcript = quick_entry.transcript
-        if transcript == '':
-            update_entry_status(entry, ENTRY_STATUS_COMPLETED)
+        if transcript == "":
+            update_entry_status(
+                entry, ENTRY_STATUS_NEEDS_REVIEW, messages.QUICK_ENTRY_TRANSCRIPT_SILENT
+            )
             return
         if not transcript:
             raise HTTPException(
@@ -180,7 +196,7 @@ async def create_ai_extraction(
                 messages.QUICK_ENTRY_TRANSCRIPT_MISSING,
             )
 
-        client = OpenAI(api_key=settings.OPENAI_API_KEY)
+        client = AsyncOpenAI(api_key=settings.OPENAI_API_KEY)
 
         with Session(engine) as session:
             user_categories = [
@@ -191,7 +207,7 @@ async def create_ai_extraction(
             ]
 
         try:
-            extraction = client.responses.create(
+            extraction = await client.responses.create(
                 model=settings.OPENAI_MODEL,
                 input=messages.AI_EXTRACTION_PROMPT(transcript, user_categories),
             )
@@ -212,7 +228,9 @@ async def create_ai_extraction(
         user_account = session.get(User_Account, user_id)
 
     if not user_account:
-        entry = update_entry_status(entry, ENTRY_STATUS_FAILED, messages.USER_ACCOUNT_MISSING)
+        entry = update_entry_status(
+            entry, ENTRY_STATUS_FAILED, messages.USER_ACCOUNT_MISSING
+        )
         return
 
     # create ai_extraction
@@ -229,13 +247,14 @@ async def create_ai_extraction(
 
     extract_json = {}
     try:
-        extract_json = extract_with_ai(quick_entry, user_account)
         entry = update_entry_status(entry, ENTRY_STATUS_EXTRACTING)
+        extract_json = await extract_with_ai(quick_entry, user_account)
     except HTTPException as e:
         update_entry_status(entry, ENTRY_STATUS_FAILED, e.detail)
         return
-    quick_entry.extract = extract_json
-    fill_the_entry(entry, quick_entry.extract)
+    if extract_json:
+        quick_entry.extract = extract_json
+        fill_the_entry(entry, quick_entry.extract)
     set_entry_status(entry)
 
     with Session(engine) as session:
@@ -245,12 +264,8 @@ async def create_ai_extraction(
         session.refresh(entry)
 
 
-def transcribe_with_ai(audio_file_name: str):
-    print(5*'\n')
-    print('start transcribe_with_ai')
-    print(datetime.now())
-    print(5*'\n')
-    client = OpenAI()
+async def transcribe_with_ai(audio_file_name: str):
+    client = AsyncOpenAI()
     try:
         audio_file = open(settings.AUDIO_FOLDER_DIR / audio_file_name, "rb")
     except FileNotFoundError as e:
@@ -259,7 +274,7 @@ def transcribe_with_ai(audio_file_name: str):
         )
 
     try:
-        transcription = client.audio.transcriptions.create(
+        transcription = await client.audio.transcriptions.create(
             model="gpt-transcribe", file=audio_file
         )
     except BadRequestError as e:  # for invalid file formats or broken files
@@ -269,10 +284,7 @@ def transcribe_with_ai(audio_file_name: str):
     except APIConnectionError as e:
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, e.message)
     except Exception as e:
-        raise e
-
-    print(5*'\n')
-    print('end transcribe_with_ai')
-    print(datetime.now())
-    print(5*'\n')
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR, messages.TRANSCRIPTION_FAILED
+        )
     return transcription.text

@@ -19,9 +19,9 @@ class EntryStatus(str, Enum):
     processing = "processing"
     transcribing = "transcribing"
     extracting = "extracting"
+    completed = "completed"
     needs_review = "needs_review"
     failed = "failed"
-    completed = "completed"
 
 
 class Entry(SQLModel, table=True):

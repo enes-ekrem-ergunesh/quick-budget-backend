@@ -1,6 +1,8 @@
 OPENAI_VARS_MISSING = "AI service is unavailable"
 QUICK_ENTRY_TRANSCRIPT_MISSING = "Entry message is missing"
+QUICK_ENTRY_TRANSCRIPT_SILENT = "Couldn't catch that"
 EXTRACTION_FAILED = "Failed to extract the entry message"
+TRANSCRIPTION_FAILED = "Failed to transcribe the audio"
 AUDIO_FILE_NOT_FOUND = "File operation error. please try again later"
 OPENAI_AUTHENTICATION_ERROR = OPENAI_VARS_MISSING
 USER_ACCOUNT_MISSING = "User account not found"

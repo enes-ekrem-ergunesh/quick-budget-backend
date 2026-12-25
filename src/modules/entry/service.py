@@ -8,11 +8,7 @@ from ..default.schemas import DetailResponse
 from ..category.models import Category
 
 
-def get_user_entries(auth_session: Auth_Session):    
-    print(5*'\n')
-    print('get_user_entries')
-    print(datetime.now())
-    print(5*'\n')
+def get_user_entries(auth_session: Auth_Session):
     return auth_session.user_account.entries
 
 
