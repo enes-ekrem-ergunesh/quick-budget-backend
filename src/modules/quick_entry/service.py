@@ -49,10 +49,10 @@ async def post_quick_audio_entry(
     bg_tasks: BackgroundTasks,
     session: Session,
 ):
+    audio_file_name = await save_audio(audio_file)
+
     entry = create_entry(auth_session, session)
     user_id = auth_session.user_account.id
-
-    audio_file_name = await save_audio(audio_file)
 
     bg_tasks.add_task(
         post_quick_audio_entry_bg,
@@ -127,10 +127,15 @@ async def save_audio(audio_file):
         with open(settings.AUDIO_FOLDER_DIR / audio_file_name, "wb") as f:
             content = await audio_file.read()
             f.write(content)
-    except Exception as e:
-        raise HTTPException(500, f"audio saving error: {e}")
-    finally:
         return audio_file_name
+    except FileNotFoundError:
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR, messages.AUDIO_DIRECTORY_MISSING
+        )
+    except Exception:
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR, messages.FILE_OPERATION_ERROR
+        )
 
 
 async def create_ai_extraction(

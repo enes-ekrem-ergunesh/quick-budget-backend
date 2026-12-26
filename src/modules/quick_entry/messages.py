@@ -3,9 +3,11 @@ QUICK_ENTRY_TRANSCRIPT_MISSING = "Entry message is missing"
 QUICK_ENTRY_TRANSCRIPT_SILENT = "Couldn't catch that"
 EXTRACTION_FAILED = "Failed to extract the entry message"
 TRANSCRIPTION_FAILED = "Failed to transcribe the audio"
-AUDIO_FILE_NOT_FOUND = "File operation error. please try again later"
 OPENAI_AUTHENTICATION_ERROR = OPENAI_VARS_MISSING
 USER_ACCOUNT_MISSING = "User account not found"
+AUDIO_FILE_NOT_FOUND = "File operation error. please try again later"
+AUDIO_DIRECTORY_MISSING = AUDIO_FILE_NOT_FOUND
+FILE_OPERATION_ERROR = AUDIO_FILE_NOT_FOUND
 
 
 from datetime import datetime, UTC
