@@ -14,13 +14,13 @@ class AiExtractionType(str, Enum):
     text = "text"
 
 class AiExtractionExtract(BaseModel):
-    category_id: str | None
-    title: str | None
-    amount: float | None
-    type: str | None
-    entry_date: str | None
-    entry_time: str | None
-    note: str | None
+    category_id: str | None = None
+    title: str | None = None
+    amount: float | None = None
+    type: str | None = None
+    entry_date: str | None = None
+    entry_time: str | None = None
+    note: str | None = None
 
 class Ai_Extraction(SQLModel, table=True):
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)

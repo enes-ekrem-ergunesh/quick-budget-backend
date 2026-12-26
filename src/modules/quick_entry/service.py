@@ -143,38 +143,49 @@ async def create_ai_extraction(
         if not extract:
             update_entry_status(entry, ENTRY_STATUS_FAILED, messages.EXTRACTION_FAILED)
             return
-        ai_extract = models.AiExtractionExtract(**extract)
+        # ai_extract = models.AiExtractionExtract.model_validate(extract)
 
-        if ai_extract.category_id:
-            try:
-                entry.category_id = uuid.UUID(ai_extract.category_id)
-            except Exception:
-                pass
-        if ai_extract.title:
-            entry.title = ai_extract.title
-        if ai_extract.amount:
-            entry.amount = ai_extract.amount
-        if ai_extract.type:
-            try:
-                entry.type = EntryType(ai_extract.type)
-            except Exception:
-                pass
-        if ai_extract.entry_date:
-            try:
-                entry.entry_date = date.fromisoformat(ai_extract.entry_date)
-            except Exception:
-                pass
-        if ai_extract.entry_time:
-            try:
-                entry.entry_time = datetime.strptime(
-                    ai_extract.entry_time, "%H:%M"
-                ).time()
-            except Exception:
-                pass
-        if ai_extract.note:
-            entry.note = ai_extract.note
-        if ai_extract.amount:
-            entry.amount = ai_extract.amount
+        try:
+
+            if "category_id" in extract.keys() and extract["category_id"]:
+                try:
+                    category_id = uuid.UUID(extract["category_id"])
+                    with Session(engine) as session:
+                        category = session.get(Category, category_id)
+                        if category:
+                            entry.category_id = uuid.UUID(extract["category_id"])
+                        else:
+                            entry.category_id = None
+                except Exception:
+                    entry.category_id = None
+            if "title" in extract.keys() and extract["title"]:
+                entry.title = extract["title"]
+            if "amount" in extract.keys() and extract["amount"]:
+                try:
+                    entry.amount = float(extract["amount"])
+                except:
+                    entry.amount = None
+            if "type" in extract.keys() and extract["type"]:
+                try:
+                    entry.type = EntryType(extract["type"])
+                except Exception:
+                    entry.type = None
+            if "entry_date" in extract.keys() and extract["entry_date"]:
+                try:
+                    entry.entry_date = date.fromisoformat(extract["entry_date"])
+                except Exception:
+                    entry.entry_date = None
+            if "entry_time" in extract.keys() and extract["entry_time"]:
+                try:
+                    entry.entry_time = datetime.strptime(
+                        extract["entry_time"], "%H:%M"
+                    ).time()
+                except Exception:
+                    entry.entry_time = None
+            if "note" in extract.keys() and extract["note"]:
+                entry.note = extract["note"]
+        except Exception as e:
+            pass
 
     async def extract_with_ai(
         quick_entry: models.Ai_Extraction, user_account: User_Account
@@ -211,8 +222,12 @@ async def create_ai_extraction(
                 model=settings.OPENAI_MODEL,
                 input=messages.AI_EXTRACTION_PROMPT(transcript, user_categories),
             )
-
-            return json.loads(extraction.output_text)
+            extract = json.loads(extraction.output_text)
+            if type(extract) == type([]):
+                raise HTTPException(
+                    status.HTTP_500_INTERNAL_SERVER_ERROR, messages.EXTRACTION_FAILED
+                )
+            return extract
         except AuthenticationError:
             raise HTTPException(
                 status.HTTP_500_INTERNAL_SERVER_ERROR,
